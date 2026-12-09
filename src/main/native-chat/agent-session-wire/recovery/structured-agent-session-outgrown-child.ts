@@ -142,14 +142,23 @@ export async function retireOutgrownStructuredAgentSessionChild(
     }
     const unchanged = unchangedSince(session, child)
     const work = await accountSwitch.currentWorkOnce()
-    // Uncertain or owed (a lead's wake-up for a finished background task included): keep it.
-    // Child work and held sends change without a journal row, so the stop asks again at the end.
-    const owes = (answer: JournalWorkAnswer<'child-work'>) =>
-      structuredAgentSessionChildHasOpenWork(deps.work, answer) ||
-      owesWakeUp(answer.newestTurnCompletedAt, deps.work.childWork())
-    if (!work || owes(work)) {
+    if (!work || structuredAgentSessionChildHasOpenWork(deps.work, work)) {
       return
     }
+    // A child already stopped at a usage limit or sign-out cannot run a wake-up on its spent account.
+    let skipWakeUp = false
+    if (owesWakeUp(work.newestTurnCompletedAt, deps.work.childWork())) {
+      const facts = await session.journal.reads
+        .outgrownChild({ fence: child.fence })
+        .catch(() => null)
+      skipWakeUp = Boolean(facts?.usageLimited || facts?.signedOut)
+      if (!skipWakeUp) {
+        return
+      }
+    }
+    const owes = (answer: JournalWorkAnswer<'child-work'>) =>
+      structuredAgentSessionChildHasOpenWork(deps.work, answer) ||
+      (!skipWakeUp && owesWakeUp(answer.newestTurnCompletedAt, deps.work.childWork()))
     // Anything written since that read, owed since, or the selection moving on keeps the agent.
     await stopOutgrown(
       sessionId,
@@ -189,9 +198,10 @@ export async function retireOutgrownStructuredAgentSessionChild(
   }
   const unchanged = unchangedSince(session, child)
   const work = await deps.work.currentWork()
+  const spentAccount = reason === 'usage-limit' || reason === 'signed-out'
   const owes = () =>
     structuredAgentSessionChildHasOpenWork(deps.work, work) ||
-    owesWakeUp(facts.newestTurnCompletedAt, deps.work.childWork())
+    (!spentAccount && owesWakeUp(facts.newestTurnCompletedAt, deps.work.childWork()))
   if (owes()) {
     return
   }

@@ -32,6 +32,26 @@ export const openUsageLimitChats = (store: OpenChats): string[] => [
 export const isUsageLimitChatOpen = (store: OpenChats, id: string): boolean =>
   store.isSessionTabVisible(id) || store.isSessionInBackground(id)
 
+/** True when a cut came from an earlier provider before an in-chat harness switch. */
+export function cutPredatesProviderSwitch(
+  record: { providerSwitchedAtFence?: number } | null | undefined,
+  cut: Pick<HostUsageLimitCut, 'fence'> | null | undefined
+): boolean {
+  return (
+    record?.providerSwitchedAtFence !== undefined &&
+    cut?.fence !== undefined &&
+    cut.fence < record.providerSwitchedAtFence
+  )
+}
+
+/** Filters out cuts superseded by an in-chat harness switch. */
+export function activeUsageLimitCut(
+  record: { providerSwitchedAtFence?: number } | null | undefined,
+  read: HostUsageLimitCut | null
+): HostUsageLimitCut | null {
+  return read && !cutPredatesProviderSwitch(record, read) ? read : null
+}
+
 /** Everything but a reset to wait for: Orca would continue this cut once it has one. */
 export function usageLimitCutContinuable(
   host: Pick<UsageLimitContinueDeps['host'], 'store' | 'usageLimitAutoContinue'>,
@@ -43,6 +63,7 @@ export function usageLimitCutContinuable(
     cut.chain < USAGE_LIMIT_CONTINUE_CHAIN_LIMIT &&
     host.usageLimitAutoContinue?.isEnabled() === true &&
     record !== null &&
+    !cutPredatesProviderSwitch(record, cut) &&
     record.location.executionHostId === host.store.hostId &&
     !host.usageLimitAutoContinue?.isWorkspaceAsleep(record.location.workspaceId) &&
     isUsageLimitChatOpen(host.store, id) &&
