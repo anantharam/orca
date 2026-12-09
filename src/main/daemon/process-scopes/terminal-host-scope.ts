@@ -73,19 +73,12 @@ export async function readProcessScopeUnit(
 export function createTerminalHostScopeController(deps: {
   setSliceHost: (scope: string | null) => void | Promise<void>
   updateDeathWatchHost: (scope: string | null) => void
-  stopHostScope: (scope: string) => void
 }) {
   let controlledHostScope: string | null = null
   let handoverExporting = false
   let chain: Promise<void> = Promise.resolve()
 
-  const applyControllerChange = async ({
-    hostPid,
-    unexpectedLoss
-  }: {
-    hostPid: number | null
-    unexpectedLoss?: boolean
-  }): Promise<void> => {
+  const applyControllerChange = async ({ hostPid }: { hostPid: number | null }): Promise<void> => {
     if (hostPid !== null) {
       const unit = await readProcessScopeUnit(hostPid)
       const nextScope = isTerminalHostScopeUnit(unit) ? unit : null
@@ -96,18 +89,14 @@ export function createTerminalHostScopeController(deps: {
       }
       return
     }
-    const lostScope = unexpectedLoss ? controlledHostScope : null
     controlledHostScope = null
     handoverExporting = false
     await deps.setSliceHost(null)
     deps.updateDeathWatchHost(null)
-    if (lostScope) {
-      deps.stopHostScope(lostScope)
-    }
   }
 
   return {
-    onControllerChange: (change: { hostPid: number | null; unexpectedLoss?: boolean }) => {
+    onControllerChange: (change: { hostPid: number | null }) => {
       chain = chain.catch(() => {}).then(() => applyControllerChange(change))
       return chain
     },

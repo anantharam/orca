@@ -109,19 +109,32 @@ describe('daemon command arguments', () => {
     ).toThrow(/together/)
   })
 
-  it('derives the Linux live handover gate from the incumbent host cgroup and keeps Windows/macOS gates', async () => {
+  it('derives the Linux cross-protocol handover gate from host and daemon cgroups and declines same-protocol', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'orca-handover-gate-'))
     try {
       const runtimeDir = join(dir, 'runtime')
       const procRoot = join(dir, 'proc')
+      const daemonPidPath = join(runtimeDir, 'daemon.pid')
       mkdirSync(runtimeDir, { recursive: true })
       mkdirSync(join(procRoot, '4242'), { recursive: true })
+      mkdirSync(join(procRoot, '4141'), { recursive: true })
 
-      // Missing host pid record -> declined.
+      // Same-protocol is declined on Linux just like macOS.
       expect(
         await liveHandoverDeclineReason('same-protocol', {
           platform: 'linux',
           runtimeDir,
+          daemonPidPath,
+          procRoot
+        })
+      ).toMatch(/same-protocol/)
+
+      // Missing host pid record -> declined.
+      expect(
+        await liveHandoverDeclineReason('cross-protocol', {
+          platform: 'linux',
+          runtimeDir,
+          daemonPidPath,
           procRoot
         })
       ).toMatch(/process record/)
@@ -129,9 +142,10 @@ describe('daemon command arguments', () => {
       writeFileSync(join(runtimeDir, 'pty-host-v1.pid'), JSON.stringify({ pid: 4242 }))
       // Missing /proc/<pid>/cgroup -> declined.
       expect(
-        await liveHandoverDeclineReason('same-protocol', {
+        await liveHandoverDeclineReason('cross-protocol', {
           platform: 'linux',
           runtimeDir,
+          daemonPidPath,
           procRoot
         })
       ).toMatch(/scope/)
@@ -142,16 +156,10 @@ describe('daemon command arguments', () => {
         '0::/user.slice/user-1000.slice/user@1000.service/orca-daemon-old.scope\n'
       )
       expect(
-        await liveHandoverDeclineReason('same-protocol', {
-          platform: 'linux',
-          runtimeDir,
-          procRoot
-        })
-      ).toMatch(/daemon scope/)
-      expect(
         await liveHandoverDeclineReason('cross-protocol', {
           platform: 'linux',
           runtimeDir,
+          daemonPidPath,
           procRoot
         })
       ).toMatch(/daemon scope/)
@@ -162,26 +170,46 @@ describe('daemon command arguments', () => {
         '0::/user.slice/user-1000.slice/user@1000.service/orca-terminal-host-abc.scope\n'
       )
       expect(
-        await liveHandoverDeclineReason('same-protocol', {
+        await liveHandoverDeclineReason('cross-protocol', {
           platform: 'linux',
           runtimeDir,
+          daemonPidPath,
           procRoot
         })
       ).toBeNull()
+
+      // Unscoped host adopted by a scoped daemon (orca-daemon-*) -> declined (F2).
+      writeFileSync(join(procRoot, '4242', 'cgroup'), '0::/user.slice/session-1.scope\n')
+      writeFileSync(daemonPidPath, JSON.stringify({ pid: 4141 }))
+      writeFileSync(
+        join(procRoot, '4141', 'cgroup'),
+        '0::/user.slice/user-1000.slice/user@1000.service/orca-daemon-new.scope\n'
+      )
+      expect(
+        await liveHandoverDeclineReason('cross-protocol', {
+          platform: 'linux',
+          runtimeDir,
+          daemonPidPath,
+          procRoot
+        })
+      ).toMatch(/daemon-bound terminal slice/)
+
+      // Unscoped host with unreadable daemon scope -> declined (F2).
       expect(
         await liveHandoverDeclineReason('cross-protocol', {
           platform: 'linux',
           runtimeDir,
           procRoot
         })
-      ).toBeNull()
+      ).toMatch(/daemon scope/)
 
-      // Host in no Orca scope (no user manager) -> allowed.
-      writeFileSync(join(procRoot, '4242', 'cgroup'), '0::/user.slice/session-1.scope\n')
+      // Genuinely unscoped host and daemon (no user manager) -> allowed.
+      writeFileSync(join(procRoot, '4141', 'cgroup'), '0::/user.slice/session-1.scope\n')
       expect(
-        await liveHandoverDeclineReason('same-protocol', {
+        await liveHandoverDeclineReason('cross-protocol', {
           platform: 'linux',
           runtimeDir,
+          daemonPidPath,
           procRoot
         })
       ).toBeNull()

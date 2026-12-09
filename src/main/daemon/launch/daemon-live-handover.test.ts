@@ -186,11 +186,15 @@ describe.skipIf(process.platform === 'win32')(
       }
       const dir = await mkdtemp(join(tmpdir(), 'orca-daemon-ho-'))
       tempDirs.push(dir)
-      configureDetachedRustPtyHost(dir)
+      const exportStates: boolean[] = []
+      configureDetachedRustPtyHost(dir, {
+        onHandoverExportChange: (exporting) => exportStates.push(exporting)
+      })
 
       const sock69 = join(dir, 'daemon-v69.sock')
       const tok69 = join(dir, 'daemon-v69.token')
       const pid69 = join(dir, 'daemon-v69.pid')
+      await writeFile(pid69, JSON.stringify({ pid: process.pid }))
 
       const startTestDaemon = async (
         socketPath: string,
@@ -256,9 +260,35 @@ describe.skipIf(process.platform === 'win32')(
       await vi.waitFor(() => expect(outputA).toContain('BEFORE_HANDOVER_MARKER'), {
         timeout: 5_000
       })
+      // 0) Abandoned export: if the updater disconnects after export without importing,
+      // the incumbent automatically aborts, resumes output, and restores cleanup ownership.
+      const abandonedUpdater = new DaemonClient({
+        socketPath: sock69,
+        tokenPath: tok69,
+        protocolVersion: 69
+      })
+      await abandonedUpdater.ensureConnectedWithin(3_000)
+      const abandonedExport = await abandonedUpdater.request<{
+        ok: boolean
+        bundlePath?: string
+      }>('exportHandoverState', undefined, 5_000)
+      expect(abandonedExport.ok).toBe(true)
+      expect(exportStates.at(-1)).toBe(true)
+      abandonedUpdater.disconnect()
+      await vi.waitFor(() => expect(exportStates.at(-1)).toBe(false), { timeout: 5_000 })
+      await clientA.request('write', {
+        sessionId: 'sess-handover-1',
+        data: 'echo "AFTER_ABANDONED_EXPORT"\n'
+      })
+      await vi.waitFor(() => expect(outputA).toContain('AFTER_ABANDONED_EXPORT'), {
+        timeout: 5_000
+      })
+      if (abandonedExport.bundlePath) {
+        await rm(abandonedExport.bundlePath, { force: true })
+      }
       clientA.disconnect()
 
-      // 1) Same-protocol handover: enabled on Linux when host is not in an orca-daemon-* scope, declined on macOS.
+      // 1) Same-protocol handover: declined on both Linux and macOS.
       const staged: { server: DaemonServer | null } = { server: null }
       let launchStagedCalls = 0
       const handleB = await trySameProtocolDaemonHandover({
@@ -280,15 +310,9 @@ describe.skipIf(process.platform === 'win32')(
           }
         }
       })
-      if (process.platform === 'linux') {
-        expect(handleB).not.toBeNull()
-        expect(launchStagedCalls).toBe(1)
-        expect(staged.server?.host.listSessions()).toHaveLength(1)
-      } else {
-        expect(handleB).toBeNull()
-        expect(launchStagedCalls).toBe(0)
-        expect(daemonA.host.listSessions()).toHaveLength(1)
-      }
+      expect(handleB).toBeNull()
+      expect(launchStagedCalls).toBe(0)
+      expect(daemonA.host.listSessions()).toHaveLength(1)
 
       // 2) Cross-protocol handover: succeeds on both Linux and macOS.
       const sock70 = join(dir, 'daemon-v70.sock')

@@ -82,30 +82,3 @@ export function updateDaemonScopeDeathWatchHost(
     // Pipe errors are logged by the error listener attached at spawn.
   }
 }
-
-export function stopTerminalHostScope(
-  hostScope: string,
-  log: (event: string, details?: Record<string, unknown>) => void,
-  spawn: (spec: ProcessSpec) => ChildProcess = spawnProcess
-): void {
-  if (!isTerminalHostScopeUnit(hostScope)) {
-    return
-  }
-  const env = { ...process.env }
-  delete env.DBUS_SESSION_BUS_ADDRESS
-  try {
-    const child = spawn({
-      program: 'systemctl',
-      args: ['--user', '--no-block', 'stop', hostScope],
-      env,
-      detached: true,
-      stdio: 'ignore'
-    })
-    child.on('error', (error) =>
-      log('terminal-host-scope-stop-error', { hostScope, message: error.message })
-    )
-    child.unref()
-  } catch (error) {
-    log('terminal-host-scope-stop-error', { hostScope, message: String(error) })
-  }
-}

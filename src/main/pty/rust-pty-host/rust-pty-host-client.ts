@@ -46,13 +46,10 @@ export class RustPtyHostClient {
   private shuttingDown = false
   private detaching = false
   private handoverPrepared = false
-  private readonly onClosed: (info: { unexpected: boolean }) => void
+  private readonly onClosed: () => void
   private readonly exitHook: () => void
 
-  constructor(
-    binaryPathOrInit: string | RustPtyClientStreamInit,
-    onClosed: (info: { unexpected: boolean }) => void
-  ) {
+  constructor(binaryPathOrInit: string | RustPtyClientStreamInit, onClosed: () => void) {
     const init: RustPtyClientStreamInit =
       typeof binaryPathOrInit === 'string'
         ? { kind: 'stdio', binaryPath: binaryPathOrInit }
@@ -110,7 +107,7 @@ export class RustPtyHostClient {
     claimController?: boolean
     startBuffered?: boolean
     timeoutMs?: number
-    onClosed: (info: { unexpected: boolean }) => void
+    onClosed: () => void
   }): Promise<RustPtyHostClient> {
     const { socket, token } = await connectDetachedRustPtySocket(params.endpoint, params.timeoutMs)
     const client = new RustPtyHostClient(
@@ -282,14 +279,13 @@ export class RustPtyHostClient {
     }
     this.closed = true
     process.removeListener('exit', this.exitHook)
-    const detachOnly = this.detaching || this.handoverPrepared
-    const unexpected = !this.shuttingDown && !detachOnly
-    this.onClosed({ unexpected })
+    this.onClosed()
     this.rpc.rejectAll(error)
     this.earlyEvents.clear()
     try {
       const liveHandles = Array.from(this.handles.values())
-      if (unexpected && liveHandles.length > 0) {
+      const detachOnly = this.detaching || this.handoverPrepared
+      if (!this.shuttingDown && !detachOnly && liveHandles.length > 0) {
         console.warn(
           `[rust-pty-host] bridge lost (${error.message}); ending ${liveHandles.length} live PTY(s) as host loss`
         )

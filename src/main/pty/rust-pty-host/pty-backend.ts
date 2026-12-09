@@ -22,7 +22,7 @@ export type UnifiedPtySpawnOptions = RustPtySpawnOptions & {
 
 export type DetachedRustPtyHostOptions = {
   wrapLaunch?: RustPtyHostLaunchWrapper
-  onControllerChange?: (c: { hostPid: number | null; unexpectedLoss?: boolean }) => unknown
+  onControllerChange?: (c: { hostPid: number | null }) => unknown
   onHandoverExportChange?: (exporting: boolean) => void
 }
 
@@ -37,15 +37,12 @@ let shutdownEpoch = 0
 let failedBinaryUntil = 0
 let ensureSpawnHelperPromise: Promise<void> | null = null
 
-function notifyHostControllerChange(hostPid: number | null, unexpectedLoss = false) {
-  if (reportedHostPid === hostPid && !unexpectedLoss) {
+function notifyHostControllerChange(hostPid: number | null) {
+  if (reportedHostPid === hostPid) {
     return
   }
   reportedHostPid = hostPid
-  return detachedHostOptions.onControllerChange?.({
-    hostPid,
-    ...(unexpectedLoss ? { unexpectedLoss: true } : {})
-  })
+  return detachedHostOptions.onControllerChange?.({ hostPid })
 }
 
 export function configureDetachedRustPtyHost(
@@ -122,10 +119,10 @@ export async function getSharedRustPtyHostClient(): Promise<RustPtyHostClient | 
               endpoint,
               binaryPath,
               claimController: false,
-              onClosed: ({ unexpected }) => {
+              onClosed: () => {
                 if (sharedClient === client) {
                   sharedClient = null
-                  void Promise.resolve(notifyHostControllerChange(null, unexpected)).catch(() => {})
+                  void Promise.resolve(notifyHostControllerChange(null)).catch(() => {})
                 }
               }
             })
@@ -197,10 +194,10 @@ export async function adoptSharedRustPtyHostClient(
     binaryPath: options?.binaryPath,
     claimController: options?.claimController ?? true,
     startBuffered: options?.startBuffered ?? true,
-    onClosed: ({ unexpected }) => {
+    onClosed: () => {
       if (sharedClient === client) {
         sharedClient = null
-        void Promise.resolve(notifyHostControllerChange(null, unexpected)).catch(() => {})
+        void Promise.resolve(notifyHostControllerChange(null)).catch(() => {})
       }
     }
   })

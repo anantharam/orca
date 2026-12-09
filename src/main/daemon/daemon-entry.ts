@@ -43,7 +43,6 @@ import {
 } from './pty-subprocess/daemon-native-pty-exception'
 import {
   startDaemonScopeDeathWatch,
-  stopTerminalHostScope,
   updateDaemonScopeDeathWatchHost
 } from './process-scopes/daemon-scope-death-watch'
 import { isWindowsProcessTableAvailable } from '../windows/windows-process-table'
@@ -84,8 +83,7 @@ async function main(): Promise<void> {
   // Detached orca-terminal-host lives alongside daemon endpoints in its own scope so PTYs survive upgrades.
   const hostScopeController = createTerminalHostScopeController({
     setSliceHost: setTerminalScopeHost,
-    updateDeathWatchHost: (scope) => updateDaemonScopeDeathWatchHost(scopeDeathWatch, scope),
-    stopHostScope: (scope) => stopTerminalHostScope(scope, log)
+    updateDeathWatchHost: (scope) => updateDaemonScopeDeathWatchHost(scopeDeathWatch, scope)
   })
   configureDetachedRustPtyHost(dirname(tokenPath), {
     ...(daemonScope
